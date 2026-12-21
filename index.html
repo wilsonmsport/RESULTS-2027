@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Provisional Times</title>
+<style>
+body{margin:6px;font-family:system-ui,sans-serif;background:#f8fafc;color:#0f172a}
+.top{display:flex;flex-direction:column;align-items:center;gap:4px}
+h1{margin:0;width:100%;font-size:16px;line-height:1.2;text-align:center}
+.notes{background:#fef3c7;color:#92400e;border:1px solid #fcd34d;border-radius:4px;padding:4px 6px;margin:4px 0;font-size:11px;line-height:1.2;text-align:center}
+.bar{display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-bottom:4px;font-size:12px}
+input[type=search]{padding:4px 6px;min-width:160px;flex:1 1 160px;border:1px solid #cbd5e1;border-radius:4px;font-size:12px}
+select{padding:3px 6px;border:1px solid #000;border-radius:4px;background:#e2e8f0;color:#0f172a;font-size:12px;cursor:pointer}
+button{padding:4px 8px;border:0;border-radius:4px;background:#1d4ed8;color:#fff;cursor:pointer;font-size:12px;font-variant-numeric:tabular-nums}
+button:disabled{opacity:.6;cursor:not-allowed}
+button.secondary{background:#e2e8f0;color:#0f172a;border:1px solid #000}
+.actions{display:flex;justify-content:center;gap:4px;align-items:center;flex-wrap:wrap;width:100%}
+.meta-box{border-collapse:separate;border-spacing:0;background:#fff;border:2px solid #000;border-radius:4px;overflow:hidden;font-size:11px;line-height:1.15;font-weight:700;font-variant-numeric:tabular-nums}
+.meta-box td{padding:2px 5px;border-bottom:1px solid #e2e8f0;border-right:1px solid #e2e8f0;white-space:nowrap;text-align:center}
+.meta-box tr:last-child td{border-bottom:0}
+.meta-box td:last-child{border-right:0}
+.qr-link{padding:4px 8px;border:1px solid #000;border-radius:4px;background:#e2e8f0;color:#0f172a;text-decoration:none;font-size:12px}
+#status{margin-left:auto;color:#475569;font-size:11px}
+.wrap{background:#fff;border:1px solid #cbd5e1;border-radius:4px;overflow:auto;max-height:calc(100vh - 125px)}
+#grid{border-collapse:separate;border-spacing:0;font-size:12px}
+#grid thead th{position:sticky;top:0;z-index:3;background:#f1f5f9}
+#grid th.sticky,#grid td.sticky{position:sticky;z-index:2;background:#fff}
+#grid th.sticky{z-index:5;background:#f1f5f9}
+#grid tr.sum td.sticky{background:#f8fafc}
+.sticky-edge{box-shadow:2px 0 4px rgba(15,23,42,.08)}
+#grid th,#grid td{border-bottom:1px solid #e2e8f0;border-right:1px solid #f1f5f9;padding:3px 5px;text-align:center;white-space:nowrap}
+#grid th{cursor:pointer;user-select:none}
+#grid th:hover{background:#e2e8f0}
+#grid th .arrow{margin-left:2px;font-size:10px;color:#64748b}
+#grid th[aria-sort="ascending"] .arrow,#grid th[aria-sort="descending"] .arrow{color:#1d4ed8}
+#grid td.n{text-align:center;font-variant-numeric:tabular-nums}
+#grid td.f{background:#fee2e2;color:#991b1b;font-weight:600;text-align:center}
+#grid tr.sum td{background:#f8fafc;font-weight:600}
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>SEAC Event Results - Provisional Times Only - Brought to you by wilsonmsport</h1>
+  <div class="actions">
+    <table id="meta" class="meta-box" aria-label="Sheet cells C2:C3" hidden></table>
+    <a class="qr-link" href="./qr.html">QR Code</a>
+    <button id="refresh" type="button">Refresh Live Sheet</button>
+  </div>
+</div>
+<div id="notes" class="notes"></div>
+<div class="bar">
+  <input id="q" type="search" placeholder="Search driver or car #...">
+  <label><input id="all" type="checkbox"> Show all 24 heats</label>
+  <label>Freeze:
+    <select id="freezeCount" aria-label="Number of frozen columns">
+      <option value="0">0 cols</option>
+      <option value="1">1 col (#)</option>
+      <option value="2" selected>2 cols (+ DRIVER)</option>
+      <option value="3">3 cols (+ TOTAL)</option>
+      <option value="4">4 cols (+ RANK)</option>
+    </select>
+  </label>
+  <button id="resetSort" class="secondary" type="button" hidden>Reset sort</button>
+  <button id="resetView" class="secondary" type="button" hidden>Reset view</button>
+  <span id="status">Loading...</span>
+</div>
+<div class="wrap"><table id="grid"></table></div>
+<script>
+const HOST = ["https:", "", ["docs", "google", "com"].join(".")].join("/");
+const ID = "1cyqdu0PkV5osGbjPdMCffywY2qJFotR-ejwMD1rSFb0";
+const GID = "843392705";
+const REFRESH_COOLDOWN_MS = 30000;
+const REFRESH_LABEL = "Refresh Live Sheet";
+const BASE_COLS = 4;
+const DEFAULT_FROZEN_COLS = 2;
+const FREEZE_STORAGE_KEY = "seac_frozen_cols";
+const ALL_HEATS_STORAGE_KEY = "seac_show_all_heats";
+const SORT_STORAGE_KEY = "seac_sort_state";
+const HEADERS = ["#", "DRIVER", "TOTAL", "RANK", ...Array.from({ length: 24 }, (_, i) => [`HEAT ${i + 1}`, `P ${i + 1}`]).flat()];
+const DEFAULT_NOTES = [
+  "PROVISIONAL TIMES ONLY — RAW TOTAL WILL NOW INCLUDE FLAG PENALTY TIMES",
+  "RAW TOTAL DOESN'T INCLUDE WD, DNF OR DNS PENALTY TIMES",
+  "SCREEN REFRESHES WHEN OPENED OR UNLOCKED (30s COOLDOWN)"
+];
+const FALLBACK_ROWS = [
+  HEADERS,
+  ["8", "ERROR", "0:32.21", "1", "0:32.21"],
+  ["6", "ERROR", "0:32.23", "2", "0:32.23"],
+  ["13", "DANGER", "0:34.23", "3", "0:34.23"],
+  ["14", "WILL", "0:34.36", "4", "0:34.36"],
+  ["2", "ROBINSON", "0:36.21", "5", "0:36.21"],
+  [">", "RUN COUNT", "15", "", "14", "", "1"],
+  ["MVE(secs)", "30"]
+];
+const el = id => document.getElementById(id);
+const metaEl = el("meta"), notesEl = el("notes"), qEl = el("q"), allEl = el("all"), gridEl = el("grid"), statusEl = el("status"), refreshEl = el("refresh"), resetSortEl = el("resetSort"), resetViewEl = el("resetView"), freezeCountEl = el("freezeCount");
+
+function loadFrozenCount() {
+  try {
+    const raw = localStorage.getItem(FREEZE_STORAGE_KEY);
+    if (raw !== null) {
+      const n = Number(raw);
+      if (Number.isInteger(n) && n >= 0 && n <= BASE_COLS) return n;
+    }
+  } catch (_) {}
+  return DEFAULT_FROZEN_COLS;
+}
+
+function saveFrozenCount(n) {
+  try {
+    localStorage.setItem(FREEZE_STORAGE_KEY, String(n));
+  } catch (_) {}
+}
+
+function loadShowAllHeats() {
+  try {
+    return localStorage.getItem(ALL_HEATS_STORAGE_KEY) === "1";
+  } catch (_) {}
+  return false;
+}
+
+function saveShowAllHeats(checked) {
+  try {
+    localStorage.setItem(ALL_HEATS_STORAGE_KEY, checked ? "1" : "0");
+  } catch (_) {}
+}
+
+function loadSortState() {
+  try {
+    const raw = localStorage.getItem(SORT_STORAGE_KEY);
+    if (!raw) return { col: null, dir: 1 };
+    const parsed = JSON.parse(raw);
+    const col = parsed && Number.isInteger(parsed.col) && parsed.col >= 0 && parsed.col < HEADERS.length ? parsed.col : null;
+    const dir = parsed && parsed.dir === -1 ? -1 : 1;
+    return { col, dir };
+  } catch (_) {}
+  return { col: null, dir: 1 };
+}
+
+function saveSortState(state) {
+  try {
+    if (state.col === null) localStorage.removeItem(SORT_STORAGE_KEY);
+    else localStorage.setItem(SORT_STORAGE_KEY, JSON.stringify({ col: state.col, dir: state.dir }));
+  } catch (_) {}
+}
+
+function clearSavedView() {
+  try {
+    localStorage.removeItem(FREEZE_STORAGE_KEY);
+    localStorage.removeItem(ALL_HEATS_STORAGE_KEY);
+    localStorage.removeItem(SORT_STORAGE_KEY);
+  } catch (_) {}
+}
+
+let frozenCount = loadFrozenCount();
+freezeCountEl.value = String(frozenCount);
+allEl.checked = loadShowAllHeats();
+let rowsNow = FALLBACK_ROWS, sortState = loadSortState(), cbSeq = 0, inFlight = false, hasLive = false, lastUpdated = "", lastAttemptMs = 0, cooldownTimer = null;
+
+function renderMeta(rangeRows) {
+  const vals = [
+    [(rangeRows?.[0]?.[0] || "").trim()],
+    [(rangeRows?.[1]?.[0] || "").trim()]
+  ];
+  const hasAny = vals.some(r => r.some(Boolean));
+  metaEl.hidden = !hasAny;
+  metaEl.innerHTML = "";
+  if (!hasAny) return;
+  vals.forEach(r => {
+    const tr = metaEl.insertRow();
+    r.forEach(v => {
+      const td = tr.insertCell();
+      td.textContent = v;
+    });
+  });
+}
+
+function updateCooldownButton() {
+  if (inFlight) {
+    refreshEl.disabled = true;
+    refreshEl.textContent = "Refreshing...";
+    return;
+  }
+  const remainingMs = lastAttemptMs ? REFRESH_COOLDOWN_MS - (Date.now() - lastAttemptMs) : 0;
+  if (remainingMs > 0) {
+    const secs = Math.ceil(remainingMs / 1000);
+    refreshEl.disabled = true;
+    refreshEl.textContent = `${REFRESH_LABEL} (${secs}s)`;
+    if (!cooldownTimer) {
+      cooldownTimer = setInterval(updateCooldownButton, 250);
+    }
+    return;
+  }
+  if (cooldownTimer) {
+    clearInterval(cooldownTimer);
+    cooldownTimer = null;
+  }
+  refreshEl.disabled = false;
+  refreshEl.textContent = REFRESH_LABEL;
+}
+
+function parseSortValue(raw, colIdx) {
+  const s = (raw || "").trim();
+  if (!s) return { empty: true };
+  if (colIdx === 2 || colIdx >= 4) {
+    const m = s.match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/);
+    if (m) return { empty: false, type: "num", val: (m[1] ? Number(m[1]) : 0) * 60 + Number(m[2]) };
+    return { empty: false, type: "status", val: s.toUpperCase() };
+  }
+  if (colIdx === 0 || colIdx === 3) {
+    const n = Number(s);
+    if (Number.isFinite(n)) return { empty: false, type: "num", val: n };
+  }
+  return { empty: false, type: "str", val: s.toUpperCase() };
+}
+
+function compareRows(a, b, colIdx, dir) {
+  const va = parseSortValue(a[colIdx], colIdx), vb = parseSortValue(b[colIdx], colIdx);
+  if (va.empty && vb.empty) return 0;
+  if (va.empty) return 1;
+  if (vb.empty) return -1;
+  if (va.type === "num" && vb.type === "status") return -1;
+  if (va.type === "status" && vb.type === "num") return 1;
+  if (va.type === "num" && vb.type === "num") return (va.val - vb.val) * dir;
+  return va.val.localeCompare(vb.val, undefined, { numeric: true }) * dir;
+}
+
+function syncStickyOffsets() {
+  const headRow = gridEl.tHead?.rows[0];
+  if (!headRow) return;
+  for (const row of gridEl.rows) {
+    for (const cell of row.cells) {
+      cell.style.left = "";
+    }
+  }
+  if (frozenCount <= 0) return;
+  let left = 0;
+  for (let c = 0; c < frozenCount && c < headRow.cells.length; c++) {
+    const w = headRow.cells[c].getBoundingClientRect().width;
+    for (const row of gridEl.rows) {
+      if (row.cells[c]) row.cells[c].style.left = `${left}px`;
+    }
+    left += w;
+  }
+}
+
+new ResizeObserver(syncStickyOffsets).observe(gridEl);
+
+function render(rows) {
+  const hi = rows.findIndex(r => (r[1] || "").trim().toUpperCase() === "DRIVER");
+  if (hi < 0) return false;
+  notesEl.innerHTML = DEFAULT_NOTES.map(t => `<div>${t}</div>`).join("");
+  const head = HEADERS.map((h, i) => (rows[hi][i] || "").trim() || h);
+  const rawBody = rows.slice(hi + 1).filter(r => r.some(x => (x || "").trim()));
+  const rcIdx = rawBody.findIndex(r => (r[1] || "").trim().toUpperCase() === "RUN COUNT");
+  const drivers = rcIdx >= 0 ? rawBody.slice(0, rcIdx) : rawBody;
+  const sums = rcIdx >= 0 ? rawBody.slice(rcIdx).map((r, idx) => {
+    const copy = head.map((_, i) => (r[i] || "").trim());
+    if (idx === 0) {
+      if (!copy[0]) copy[0] = ">";
+      if (!copy[2]) copy[2] = String(drivers.length);
+      for (let i = 4; i < head.length; i += 2) {
+        if (!copy[i]) copy[i] = String(drivers.filter(d => (d[i] || "").trim()).length);
+      }
+    }
+    if (idx === 1 && !copy[0]) copy[0] = "MVE(secs)";
+    return copy;
+  }) : [];
+  const cols = head.map((_, i) => i).filter(i => i < BASE_COLS || allEl.checked || drivers.some(r => (r[i] || "").trim()));
+  if (hasLive && sortState.col !== null && !cols.includes(sortState.col)) {
+    sortState = { col: null, dir: 1 };
+    saveSortState(sortState);
+  }
+  const activeSort = sortState.col !== null && cols.includes(sortState.col) ? sortState : { col: null, dir: 1 };
+  const term = qEl.value.trim().toLowerCase();
+  resetSortEl.hidden = activeSort.col === null;
+  resetViewEl.hidden = !term && !allEl.checked && frozenCount === DEFAULT_FROZEN_COLS && sortState.col === null;
+  const shown = drivers.filter(r => !term || `${r[0] || ""} ${r[1] || ""}`.toLowerCase().includes(term));
+  if (activeSort.col !== null) {
+    const { col, dir } = activeSort;
+    shown.sort((a, b) => compareRows(a, b, col, dir));
+  }
+  gridEl.innerHTML = "";
+  const thead = gridEl.createTHead().insertRow();
+  cols.forEach(i => {
+    const th = document.createElement("th");
+    th.tabIndex = 0;
+    th.title = `Sort by ${head[i]}`;
+    const active = activeSort.col === i;
+    th.setAttribute("aria-sort", active ? (activeSort.dir === 1 ? "ascending" : "descending") : "none");
+    const label = document.createElement("span");
+    label.textContent = head[i];
+    const arrow = document.createElement("span");
+    arrow.className = "arrow";
+    arrow.textContent = active ? (activeSort.dir === 1 ? "▲" : "▼") : "⇅";
+    th.append(label, arrow);
+    const toggle = () => {
+      if (sortState.col === i) sortState = sortState.dir === 1 ? { col: i, dir: -1 } : { col: null, dir: 1 };
+      else sortState = { col: i, dir: 1 };
+      saveSortState(sortState);
+      render(rowsNow);
+    };
+    th.onclick = toggle;
+    th.onkeydown = e => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        toggle();
+      }
+    };
+    if (i < frozenCount) th.classList.add("sticky");
+    if (frozenCount > 0 && i === frozenCount - 1) th.classList.add("sticky-edge");
+    thead.appendChild(th);
+  });
+  const tb = gridEl.createTBody();
+  [...shown.map(r => ({ r, s: false })), ...sums.map(r => ({ r, s: true }))].forEach(({ r, s }) => {
+    const tr = tb.insertRow();
+    if (s) tr.className = "sum";
+    cols.forEach(i => {
+      const td = tr.insertCell();
+      const v = (r[i] || "").trim();
+      td.textContent = v;
+      if (i < frozenCount) td.classList.add("sticky");
+      if (frozenCount > 0 && i === frozenCount - 1) td.classList.add("sticky-edge");
+      if (!s && i >= 5 && i % 2 && v) td.classList.add("f");
+      else if (i === 0 || i === 2 || i === 3 || (i >= 4 && i % 2 === 0)) td.classList.add("n");
+    });
+  });
+  syncStickyOffsets();
+  requestAnimationFrame(syncStickyOffsets);
+  return true;
+}
+
+function loadJsonp(range) {
+  return new Promise((res, rej) => {
+    const cb = `sheetCb_${Date.now()}_${++cbSeq}`;
+    const s = document.createElement("script");
+    const done = () => { delete window[cb]; s.remove(); };
+    const t = setTimeout(() => { done(); rej(new Error("timeout")); }, 8000);
+    window[cb] = d => {
+      clearTimeout(t);
+      done();
+      const tableRows = d && d.table && d.table.rows ? d.table.rows : [];
+      res(tableRows.map(r => (r.c || []).map(c => (c ? String(c.f ?? c.v ?? "") : ""))));
+    };
+    s.onerror = () => { clearTimeout(t); done(); rej(new Error("script error")); };
+    const rangeParam = range ? `&range=${encodeURIComponent(range)}` : "";
+    s.src = `${HOST}/spreadsheets/d/${ID}/gviz/tq?gid=${GID}&headers=0${rangeParam}&tqx=out:json;responseHandler:${cb}&_=${Date.now()}`;
+    document.head.appendChild(s);
+  });
+}
+
+async function refreshLive() {
+  if (inFlight) return;
+  if (lastAttemptMs && Date.now() - lastAttemptMs < REFRESH_COOLDOWN_MS) {
+    updateCooldownButton();
+    return;
+  }
+  inFlight = true;
+  statusEl.textContent = "Refreshing...";
+  updateCooldownButton();
+  try {
+    const [r, metaResult] = await Promise.all([
+      loadJsonp(),
+      loadJsonp("C2:C3").catch(() => null)
+    ]);
+    if (metaResult) renderMeta(metaResult);
+    hasLive = true;
+    if (render(r)) {
+      rowsNow = r;
+      lastAttemptMs = Date.now();
+      lastUpdated = new Date(lastAttemptMs).toLocaleTimeString();
+      statusEl.textContent = `Live updated ${lastUpdated}`;
+      return;
+    }
+    hasLive = false;
+  } catch (e) {
+    console.warn(e);
+  } finally {
+    lastAttemptMs = Date.now();
+    inFlight = false;
+    updateCooldownButton();
+  }
+  statusEl.textContent = hasLive
+    ? `Live data stale (last updated ${lastUpdated}, retry failed)`
+    : "Showing embedded snapshot";
+}
+
+qEl.oninput = () => render(rowsNow);
+allEl.onchange = () => {
+  saveShowAllHeats(allEl.checked);
+  render(rowsNow);
+};
+freezeCountEl.onchange = () => {
+  frozenCount = Number(freezeCountEl.value);
+  saveFrozenCount(frozenCount);
+  render(rowsNow);
+};
+resetSortEl.onclick = () => {
+  sortState = { col: null, dir: 1 };
+  saveSortState(sortState);
+  render(rowsNow);
+};
+resetViewEl.onclick = () => {
+  clearSavedView();
+  qEl.value = "";
+  allEl.checked = false;
+  frozenCount = DEFAULT_FROZEN_COLS;
+  freezeCountEl.value = String(frozenCount);
+  sortState = { col: null, dir: 1 };
+  render(rowsNow);
+};
+refreshEl.onclick = refreshLive;
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    updateCooldownButton();
+    refreshLive();
+  }
+});
+window.addEventListener("focus", () => {
+  updateCooldownButton();
+  refreshLive();
+});
+window.addEventListener("pageshow", e => {
+  if (e.persisted) {
+    updateCooldownButton();
+    refreshLive();
+  }
+});
+render(rowsNow);
+refreshLive();
+</script>
+</body>
+</html>
