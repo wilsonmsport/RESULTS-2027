@@ -41,7 +41,7 @@ button.secondary{background:#e2e8f0;color:#0f172a;border:1px solid #000}
 </head>
 <body>
 <div class="top">
-  <h1>SEAC Event Results - Provisional Times Only - Brought to you by wilsonmsport</h1>
+  <h1>Event Results - Provisional Times Only - Brought to you by ** Damien Wilson - wilsonmsport@gmail.com **</h1>
   <div class="actions">
     <table id="meta" class="meta-box" aria-label="Sheet cells C2:C3" hidden></table>
     <a class="qr-link" href="./qr.html">QR Code</a>
@@ -79,9 +79,9 @@ const ALL_HEATS_STORAGE_KEY = "seac_show_all_heats";
 const SORT_STORAGE_KEY = "seac_sort_state";
 const HEADERS = ["#", "DRIVER", "TOTAL", "RANK", ...Array.from({ length: 24 }, (_, i) => [`HEAT ${i + 1}`, `P ${i + 1}`]).flat()];
 const DEFAULT_NOTES = [
-  "PROVISIONAL TIMES ONLY — RAW TOTAL WILL NOW INCLUDE FLAG PENALTY TIMES",
+  "PROVISIONAL TIMES ONLY — RAW TOTAL WILL NOW INCLUDE FLAG PENALTIES",
   "RAW TOTAL DOESN'T INCLUDE WD, DNF OR DNS PENALTY TIMES",
-  "SCREEN REFRESHES WHEN OPENED OR UNLOCKED (30s COOLDOWN)"
+  "PAGE REFRESHES WHEN PHONE/TABLET IS OPENED/UNLOCKED OR "REFRESH" BUTTON (30s COOLDOWN)"
 ];
 const FALLBACK_ROWS = [
   HEADERS,
